@@ -62,18 +62,26 @@ Three layers work together for GB-class ASC files:
 This codebase targets both legacy Flet (≤0.28) and current Flet (0.84+). Key compatibility shims:
 
 - **FilePicker API**: Legacy uses `on_result` callbacks + `page.overlay`; new API returns awaitables and uses `page.services`. Selected via `_FLET_LEGACY = hasattr(ft, "FilePickerResultEvent")` in `main_window.py`.
-- **PlotlyChart location**: `flet.plotly_chart` (legacy) vs `flet_charts.plotly_chart` (0.84+, separate `flet-charts` package). `graph_panel.py` tries both. `flet-charts` renders via `kaleido` SVG export — `kaleido>=1.0.0` is a required transitive dep.
+- **PlotlyChart location**: `flet.plotly_chart` (legacy) vs `flet_charts.plotly_chart` (0.84+, separate `flet-charts` package). `graph_panel.py` tries both. NOTE: the in-app preview no longer renders via kaleido — kaleido hangs on Python 3.13+, so `graph_panel.py` renders a lightweight **matplotlib SVG** preview instead (`_render_matplotlib_preview`); `matplotlib>=3.7` is required. kaleido remains in requirements only as a flet-charts transitive dep.
 - **No WebView on Windows desktop**: `flet-webview` does not support Windows desktop as of 0.84 (returns "Webview is not yet supported on this Platform"). The in-app graph is a static SVG (`PlotlyChart`). The "ブラウザで開く" button in `graph_panel.py` writes the Plotly self-contained HTML to a temp file and `webbrowser.open`s it so the user gets full Plotly interactivity (zoom/pan/reset/hover tooltips) in the default browser. The in-app SVG's non-functional modebar artifact is suppressed via `fig.update_layout(modebar=dict(remove=['all']))`.
 - **ExpansionTile kwarg**: `expanded` vs `initially_expanded` — `signal_tree_panel.py` introspects `__init__.__code__.co_varnames` at runtime.
 - **Chart refresh**: When selected signals change, `GraphPanel` creates a *new* `PlotlyChart` and swaps it into a `Container.content` (not `Column.controls` slot replacement). Flet 0.84's `object_patch` diff does not reliably re-trigger SVG regeneration on slot replacement — the container swap does.
 
 ## Plot rendering
 
-`analysis.graph_builder` uses `go.Scatter` with `line.shape="hv"` (step function) — CAN signals are discrete so linear interpolation misrepresents transitions. `Scattergl` is avoided because kaleido's SVG export loses fidelity on WebGL traces. Values are sorted by timestamp before plotting as a safety net.
+`analysis.graph_builder` uses `go.Scatter` with `line.shape="hv"` (step function) — CAN signals are discrete so linear interpolation misrepresents transitions. `Scattergl` is avoided because SVG export loses fidelity on WebGL traces. Values are sorted by timestamp before plotting as a safety net. The in-app preview is a matplotlib SVG (1Hz throttled during realtime, see SPEC §RT-7); the "ブラウザで開く" path uses the full Plotly figure.
+
+### Custom definitions
+
+`can_parser/custom_definitions.py` injects JSON-defined custom signals/messages into the cantools database (for frames not covered by the loaded DBC/ARXML). If you change its JSON schema or behavior, back-fill `docs/SPEC_CAN_Tool.md` (Spec-Code Sync).
+
+### Realtime receive (`src/realtime/`)
+
+Phase 3 is implemented: `realtime/can_receiver.py` runs a `CanReceiver` worker thread with a bounded `queue.Queue(maxsize=50000)`, connecting via python-can to Vector hardware, with a VirtualBus fallback for development without hardware. `gui/connection_dialog.py` configures the connection; received frames flow through `TracePanel.add_frames` (receive filter applied) and `GraphPanel.add_frames` + `refresh_live()` (1Hz). Realtime logging exports via `asc_writer.format_frame_as_asc`.
 
 ## Platform notes
 
-Windows-only due to Vector XL Driver dependency for the (not-yet-implemented) realtime receive path in `src/realtime/`. Current code is Phase 2 — realtime is stubbed out.
+Windows-only due to the Vector XL Driver dependency. Development/testing without hardware uses the `virtual` bus. The only remaining Phase 3 task is integration testing on real Vector VN1610 hardware (see TASKS.md).
 
 ## Specification
 
